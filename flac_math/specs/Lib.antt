@@ -1,0 +1,99 @@
+-- Copyright 2026 The claxon-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- The arithmetic of a FLAC decoder that decides its samples, as the format specifies it and `claxon` 0.4 computes it.
+-- A sample is a 32-bit word: a natural number below 2^32 that stands for a signed number in two's complement, and
+-- `claxon`'s wrapping arithmetic on samples is arithmetic modulo 2^32. A list's `at d i` is item i of d, or 0 past its
+-- end.
+
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, List, [], bit_xor, cond, eqb, false, leb, length, ltb, min, true, ℕ, ◌%◌, ◌&&◌, ◌*◌, ◌++◌, ◌+◌, ◌-◌,
+    ◌/◌, ◌<◌, ◌^◌, ◌||◌, ◌∷◌, ◌≤◌
+from native.List use get_or
+
+abbrev pub at : List ℕ → ℕ → ℕ
+at d i = get_or d i 0
+
+abbrev pub M : ℕ
+M = 4294967296
+
+-- CRCs, most significant bit first: one step of a register of w bits with the polynomial p (its top bit left out),
+-- k steps, and the register after the first n bytes of d, each put into the top 8 bits of the register.
+-- CRC-8 of a frame header is w = 8, p = 7; CRC-16 of a frame is w = 16, p = 0x8005.
+abbrev pub step : ℕ → ℕ → ℕ → ℕ
+step w p x = cond (ltb x (2 ^ (w - 1))) (x * 2) (bit_xor (x * 2 % 2 ^ w) p)
+
+abbrev pub shifts : ℕ → ℕ → ℕ → ℕ → ℕ
+shifts _ _ x zero = x
+shifts w p x (suc k) = shifts w p (step w p x) k
+
+abbrev pub crc : ℕ → ℕ → List ℕ → ℕ → ℕ
+crc _ _ _ zero = 0
+crc w p d (suc n) = shifts w p (bit_xor (crc w p d n) (at d n * 2 ^ (w - 8))) 8
+
+-- A residual's value from its Rice code: 0, 1, 2, 3, 4 … stand for 0, -1, 1, -2, 2 …
+abbrev pub rice_signed : ℕ → ℕ
+rice_signed v = cond (eqb (v % 2) 0) (v / 2) (M - 1 - v / 2)
+
+-- The low `bits` bits of v as a signed number of that width, widened to 32 bits; 0 for 0 bits or more than 32.
+abbrev pub extend : ℕ → ℕ → ℕ
+extend v bits =
+    cond (eqb bits 0 || ltb 32 bits) 0
+      (cond (ltb (v % 2 ^ bits) (2 ^ (bits - 1))) (v % 2 ^ bits) (v % 2 ^ bits + M - 2 ^ bits))
+
+-- Stereo: the right channel from left and side, the left from side and right, and left and right from mid and side.
+-- A signed half of an even word is its half with the sign bit kept, as `claxon`'s division by 2 gives.
+abbrev pub half : ℕ → ℕ
+half x = x / 2 + cond (ltb x 2147483648) 0 2147483648
+
+abbrev pub mid_left : ℕ → ℕ → ℕ
+mid_left mid side = half ((mid * 2 % M + side % 2 + side) % M)
+
+abbrev pub mid_right : ℕ → ℕ → ℕ
+mid_right mid side = half ((mid * 2 % M + side % 2 + M - side) % M)
+
+-- The fixed predictors of orders 0 to 4: the coefficients, oldest sample first, as words.
+abbrev pub coef : ℕ → ℕ → ℕ
+coef o k =
+    cond (eqb o 1) 1
+      (cond (eqb o 2) (cond (eqb k 0) (M - 1) 2)
+        (cond (eqb o 3) (cond (eqb k 0) 1 (cond (eqb k 1) (M - 3) 3))
+          (cond (eqb k 0) (M - 1) (cond (eqb k 1) 4 (cond (eqb k 2) (M - 6) 4)))))
+
+-- The prediction from the k oldest of o samples before sample `base + o`, in wrapping arithmetic.
+abbrev pub fixed_dot : ℕ → List ℕ → ℕ → ℕ → ℕ
+fixed_dot _ _ _ zero = 0
+fixed_dot o out base (suc k) = (fixed_dot o out base k + coef o k * at out (base + k) % M) % M
+
+-- The first n samples of a subframe with a fixed predictor of order o: the first o are the warm-up samples of d, and
+-- each later one is the residual in d plus the prediction from the o samples before it.
+abbrev pub fixed : ℕ → List ℕ → ℕ → List ℕ
+fixed _ _ zero = []
+fixed o d (suc n) = fixed o d n ++ [ cond (ltb n o) (at d n) ((fixed_dot o (fixed o d n) (n - o) o + at d n) % M) ]
+
+-- LPC: a coefficient of 16 bits and a sample widened to 64 bits, an arithmetic shift right of a 64-bit word, and the
+-- products summed in 64-bit wrapping arithmetic, as `claxon` computes them with i64.
+abbrev pub W : ℕ
+W = 18446744073709551616
+
+abbrev pub wide16 : ℕ → ℕ
+wide16 c = cond (ltb c 32768) c (c + W - 65536)
+
+abbrev pub wide32 : ℕ → ℕ
+wide32 s = cond (ltb s 2147483648) s (s + W - M)
+
+abbrev pub asr : ℕ → ℕ → ℕ
+asr x s = cond (ltb x 9223372036854775808) (x / 2 ^ s) ((x / 2 ^ s + W - 2 ^ (64 - s)) % W)
+
+abbrev pub lpc_dot : List ℕ → List ℕ → ℕ → ℕ → ℕ
+lpc_dot _ _ _ zero = 0
+lpc_dot cs out base (suc k) = (lpc_dot cs out base k + wide16 (at cs k) * wide32 (at out (base + k)) % W) % W
+
+-- The first n samples of an LPC subframe whose coefficients, oldest sample first, are cs and whose shift is s.
+abbrev pub lpc : List ℕ → ℕ → List ℕ → ℕ → List ℕ
+lpc _ _ _ zero = []
+lpc cs s d (suc n) =
+    lpc cs s d n
+    ++ [ cond (ltb n (length cs)) (at d n)
+           ((asr (lpc_dot cs (lpc cs s d n) (n - length cs) (length cs)) s % M + at d n) % M) ]

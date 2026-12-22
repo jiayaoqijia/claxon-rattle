@@ -1,0 +1,95 @@
+-- Copyright 2026 The claxon-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+from RattleGenerated.Prelude use ThisTarget
+mod proofs ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, List, [], bit_xor, cond, eqb, false, leb, length, ltb, min, true, ℕ, ◌%◌, ◌&&◌, ◌*◌, ◌+◌, ◌++◌, ◌-◌,
+    ◌/◌, ◌<◌, ◌≡◌, ◌≤◌, ◌^◌, ◌||◌, ◌∷◌, inl, inr
+from Rattle.core.specs.Lemmas.Auto use auto, with_elements, with_lists, with_powers
+from Rattle.flac_math.specs use M, W, asr, at, coef, crc, fixed, fixed_dot, lpc, lpc_dot, shifts, step, wide16, wide32
+from Rattle.flac_math.crate.needs use crc8-loop-j-preserved-goal, crc16-loop-j-preserved-goal
+from native.Bits use bit_xor-lt-two-pow
+from native.List use elements, lengths
+from std.List use append-nil, append_assoc
+from std.Path use ap, sym, ◌∙◌
+
+-- Each spec built by recursion on a count, one step on.
+pub shifts-step : (w p x k : ℕ) → 0 < k → shifts w p x k ≡ shifts w p (step w p x) (k - 1)
+shifts-step w p x k pos = let e : k ≡ suc (k - 1) = omega in ap (λ j. shifts w p x j) e
+
+pub shifts-none : (w p x k : ℕ) → k ≡ 0 → shifts w p x k ≡ x
+shifts-none w p x k z = ap (λ j. shifts w p x j) z
+
+pub crc-next : (w p : ℕ) (d : List ℕ) (n : ℕ)
+    → crc w p d (n + 1) ≡ shifts w p (bit_xor (crc w p d n) (at d n * 2 ^ (w - 8))) 8
+crc-next w p d n = let e : n + 1 ≡ suc n = omega in ap (λ j. crc w p d j) e
+
+pub fixed_dot-next : (o : ℕ) (out : List ℕ) (base k : ℕ)
+    → fixed_dot o out base (k + 1) ≡ (fixed_dot o out base k + coef o k * at out (base + k) % M) % M
+fixed_dot-next o out base k = let e : k + 1 ≡ suc k = omega in ap (λ j. fixed_dot o out base j) e
+
+pub fixed-next : (o : ℕ) (d : List ℕ) (n : ℕ)
+    → fixed o d (n + 1)
+      ≡ fixed o d n ++ [ cond (ltb n o) (at d n) ((fixed_dot o (fixed o d n) (n - o) o + at d n) % M) ]
+fixed-next o d n = let e : n + 1 ≡ suc n = omega in ap (λ j. fixed o d j) e
+
+pub lpc_dot-next : (cs out : List ℕ) (base k : ℕ)
+    → lpc_dot cs out base (k + 1) ≡ (lpc_dot cs out base k + wide16 (at cs k) * wide32 (at out (base + k)) % W) % W
+lpc_dot-next cs out base k = let e : k + 1 ≡ suc k = omega in ap (λ j. lpc_dot cs out base j) e
+
+pub lpc-next : (cs : List ℕ) (s : ℕ) (d : List ℕ) (n : ℕ)
+    → lpc cs s d (n + 1)
+      ≡ lpc cs s d n
+        ++ [ cond (ltb n (length cs)) (at d n)
+               ((asr (lpc_dot cs (lpc cs s d n) (n - length cs) (length cs)) s % M + at d n) % M) ]
+lpc-next cs s d n = let e : n + 1 ≡ suc n = omega in ap (λ j. lpc cs s d j) e
+
+pub ruleset default_tactic =
+    (auto, with_elements, with_lists, with_powers, elements, lengths, append-nil, append_assoc, crc-next,
+     fixed_dot-next, fixed-next, lpc_dot-next, lpc-next)
+
+pub crc8-loop-j-preserved {𝓁} : crc8-loop-j-preserved-goal {𝓁}
+crc8-loop-j-preserved known =
+    let inv = known.loop-j.invariant in
+    let x = known.loop-j.x in
+    let jj = known.loop-j.j in
+    let lt : jj < 8 = grind (known.loop-j-test.is) in
+    let jn : known.j.result ≡ jj + 1 = grind (known.j.is) in
+    let st : known.if-x-lt128.value ≡ step 8 7 x =
+      elim known.if-x-lt128.branch [
+        inl w ↦ grind (w.if-x-lt128.is, w.value-is)
+      | inr w ↦ grind (w.if-x-lt128.is, w.value-is)
+      ] in
+    let bd : known.if-x-lt128.value < 256 =
+      elim known.if-x-lt128.branch [
+        inl w ↦ omega (w.if-x-lt128.is, w.value-is)
+      | inr w ↦ rw w.value-is (bit_xor-lt-two-pow 8 (x * 2 % 256) 7 omega omega)
+      ] in
+    let sh : shifts 8 7 x (8 - jj) ≡ shifts 8 7 (step 8 7 x) (8 - jj - 1) =
+      shifts-step 8 7 x (8 - jj) omega in
+    let e : 8 - known.j.result ≡ 8 - jj - 1 = omega in
+    (inv.0, omega, inv.2, inv.3, bd, rw (st, e) (sym sh ∙ inv.5))
+
+pub crc16-loop-j-preserved {𝓁} : crc16-loop-j-preserved-goal {𝓁}
+crc16-loop-j-preserved known =
+    let inv = known.loop-j.invariant in
+    let x = known.loop-j.x in
+    let jj = known.loop-j.j in
+    let lt : jj < 8 = grind (known.loop-j-test.is) in
+    let jn : known.j.result ≡ jj + 1 = grind (known.j.is) in
+    let st : known.if-x-lt32768.value ≡ step 16 32773 x =
+      elim known.if-x-lt32768.branch [
+        inl w ↦ grind (w.if-x-lt32768.is, w.value-is)
+      | inr w ↦ grind (w.if-x-lt32768.is, w.value-is)
+      ] in
+    let bd : known.if-x-lt32768.value < 65536 =
+      elim known.if-x-lt32768.branch [
+        inl w ↦ omega (w.if-x-lt32768.is, w.value-is)
+      | inr w ↦ rw w.value-is (bit_xor-lt-two-pow 16 (x * 2 % 65536) 32773 omega omega)
+      ] in
+    let sh : shifts 16 32773 x (8 - jj) ≡ shifts 16 32773 (step 16 32773 x) (8 - jj - 1) =
+      shifts-step 16 32773 x (8 - jj) omega in
+    let e : 8 - known.j.result ≡ 8 - jj - 1 = omega in
+    (inv.0, omega, inv.2, inv.3, bd, rw (st, e) (sym sh ∙ inv.5))

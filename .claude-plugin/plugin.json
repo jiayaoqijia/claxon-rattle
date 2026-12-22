@@ -1,0 +1,12 @@
+{
+  "name": "claxon-rattle",
+  "version": "0.1.0",
+  "description": "Use claxon-rattle, a FLAC decoder for Rattle: CRCs, Rice values, sign extension, the fixed and LPC predictors and stereo decorrelation proved, and the metadata and frame code tested against the Rust crate claxon.",
+  "author": {
+    "name": "jiayaoqijia",
+    "url": "https://github.com/jiayaoqijia"
+  },
+  "license": "GPL-3.0-only",
+  "homepage": "https://github.com/jiayaoqijia/claxon-rattle",
+  "repository": "https://github.com/jiayaoqijia/claxon-rattle"
+}

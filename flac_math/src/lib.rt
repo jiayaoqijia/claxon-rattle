@@ -1,0 +1,219 @@
+// Copyright 2026 The claxon-rattle Authors
+// SPDX-License-Identifier: GPL-3.0-only
+#![targets("x86_64-linux")]
+#![total]
+
+//! The arithmetic of a FLAC decoder that decides its samples: the CRCs of frames, the values of Rice codes, sign
+//! extension, the fixed and LPC predictors and the stereo decorrelation, as `claxon` 0.4 computes them. A sample is a
+//! 32-bit word, the two's complement of the signed number that it stands for.
+
+/// 2 ^ k, for k up to 64.
+fn pow2(k: u32) -> u128
+    requires { k ≤ 64 }
+    ensures { result ≡ 2 ^ k }
+{
+    1u128 << k
+}
+
+/// The CRC-8 of a frame header (polynomial x^8 + x^2 + x + 1, starting from 0).
+pub fn crc8(data: &[u8]) -> u32
+    ensures { result ≡ specs.crc 8 7 data.now (length data.now) }
+{
+    let mut c: u32 = 0;
+    let mut n = 0;
+    while n < data.len() {
+        let mut x = c ^ (data[n] as u32);
+        let mut j: u32 = 0;
+        while j < 8 {
+            x = if x < 128 { x * 2 } else { (x * 2 % 256) ^ 7 };
+            j += 1;
+        }
+        c = x;
+        n += 1;
+    }
+    c
+}
+
+/// The CRC-16 of a frame (polynomial x^16 + x^15 + x^2 + 1, starting from 0).
+pub fn crc16(data: &[u8]) -> u32
+    ensures { result ≡ specs.crc 16 32773 data.now (length data.now) }
+{
+    let mut c: u32 = 0;
+    let mut n = 0;
+    while n < data.len() {
+        let mut x = c ^ ((data[n] as u32) * 256);
+        let mut j: u32 = 0;
+        while j < 8 {
+            x = if x < 32768 { x * 2 } else { (x * 2 % 65536) ^ 32773 };
+            j += 1;
+        }
+        c = x;
+        n += 1;
+    }
+    c
+}
+
+/// A residual's value from its Rice code.
+pub fn rice_signed(v: u32) -> u32
+    ensures { result ≡ specs.rice_signed v }
+{
+    if v % 2 == 0 {
+        v / 2
+    } else {
+        4294967295 - v / 2
+    }
+}
+
+/// The low `bits` bits of `v` as a signed number of that width, widened to 32 bits; 0 for 0 bits or more than 32.
+pub fn extend(v: u32, bits: u32) -> u32
+    ensures { result ≡ specs.extend v bits }
+{
+    if bits == 0 || bits > 32 {
+        return 0;
+    }
+    let low = v as u128 % pow2(bits);
+    if low < pow2(bits - 1) {
+        low as u32
+    } else {
+        (low + 4294967296 - pow2(bits)) as u32
+    }
+}
+
+/// The right channel of a left-side frame.
+pub fn left_side(left: u32, side: u32) -> u32
+    ensures { result ≡ (left + specs.M - side) % specs.M }
+{
+    left.wrapping_sub(side)
+}
+
+/// The left channel of a right-side frame.
+pub fn right_side(side: u32, right: u32) -> u32
+    ensures { result ≡ (side + right) % specs.M }
+{
+    side.wrapping_add(right)
+}
+
+/// A word's signed half, for an even word.
+fn half(x: u32) -> u32
+    ensures { result ≡ specs.half x }
+{
+    if x < 2147483648 {
+        x / 2
+    } else {
+        x / 2 + 2147483648
+    }
+}
+
+/// The left and right channels of a mid-side frame.
+pub fn mid_side(mid: u32, side: u32) -> (u32, u32)
+    ensures { (result.0 ≡ specs.mid_left mid side) × (result.1 ≡ specs.mid_right mid side) }
+{
+    let m = mid.wrapping_mul(2) + side % 2;
+    (half(m.wrapping_add(side)), half(m.wrapping_sub(side)))
+}
+
+/// A coefficient of a fixed predictor, as a word.
+fn coef(o: usize, k: usize) -> u32
+    ensures { result ≡ specs.coef o k }
+{
+    if o == 1 {
+        1
+    } else if o == 2 {
+        if k == 0 { 4294967295 } else { 2 }
+    } else if o == 3 {
+        if k == 0 { 1 } else if k == 1 { 4294967293 } else { 3 }
+    } else if k == 0 {
+        4294967295
+    } else if k == 1 {
+        4
+    } else if k == 2 {
+        4294967290
+    } else {
+        4
+    }
+}
+
+/// The samples of a subframe with a fixed predictor of order `order` (4 at most), from its warm-up samples and its
+/// residuals in `data`.
+pub fn fixed(order: u32, data: &[u32]) -> Vec<u32>
+    ensures { result ≡ specs.fixed (min order 4) data.now (length data.now) }
+{
+    let o = if order > 4 { 4 } else { order as usize };
+    let mut out: Vec<u32> = Vec::new();
+    let mut n = 0;
+    while n < data.len() {
+        if n < o {
+            out.push(data[n]);
+        } else {
+            let mut acc: u32 = 0;
+            let mut k = 0;
+            while k < o {
+                acc = acc.wrapping_add(coef(o, k).wrapping_mul(out[n - o + k]));
+                k += 1;
+            }
+            out.push(acc.wrapping_add(data[n]));
+        }
+        n += 1;
+    }
+    out
+}
+
+/// A coefficient of 16 bits, widened to 64.
+fn wide16(c: u16) -> u64
+    ensures { result ≡ specs.wide16 c }
+{
+    if c < 32768 {
+        c as u64
+    } else {
+        c as u64 + 18446744073709486080
+    }
+}
+
+/// A sample, widened to 64 bits.
+fn wide32(s: u32) -> u64
+    ensures { result ≡ specs.wide32 s }
+{
+    if s < 2147483648 {
+        s as u64
+    } else {
+        s as u64 + 18446744069414584320
+    }
+}
+
+/// An arithmetic shift right of a 64-bit word.
+fn asr(x: u64, s: u32) -> u64
+    requires { s ≤ 63 }
+    ensures { result ≡ specs.asr x s }
+{
+    if x < 9223372036854775808 {
+        (x as u128 / pow2(s)) as u64
+    } else {
+        ((x as u128 / pow2(s) + 18446744073709551616 - pow2(64 - s)) % 18446744073709551616) as u64
+    }
+}
+
+/// The samples of an LPC subframe, from its warm-up samples and residuals in `data`, its coefficients (of 16 bits,
+/// oldest sample first) and its shift (63 at most).
+pub fn lpc(coefs: &[u16], shift: u32, data: &[u32]) -> Vec<u32>
+    ensures { result ≡ specs.lpc coefs.now (min shift 63) data.now (length data.now) }
+{
+    let o = coefs.len();
+    let s = if shift > 63 { 63 } else { shift };
+    let mut out: Vec<u32> = Vec::new();
+    let mut n = 0;
+    while n < data.len() {
+        if n < o {
+            out.push(data[n]);
+        } else {
+            let mut acc: u64 = 0;
+            let mut k = 0;
+            while k < o {
+                acc = acc.wrapping_add(wide16(coefs[k]).wrapping_mul(wide32(out[n - o + k])));
+                k += 1;
+            }
+            out.push(((asr(acc, s) % 4294967296) as u32).wrapping_add(data[n]));
+        }
+        n += 1;
+    }
+    out
+}

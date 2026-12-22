@@ -1,0 +1,49 @@
+-- Copyright 2026 The claxon-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from Rattle.flac_math.crate.given use crc16-given, crc8-given, fixed-given, lpc-given
+from Rattle.flac_math.specs use at, crc, fixed as fixed-spec, fixed_dot, lpc as lpc-spec, lpc_dot, shifts
+from RattleGenerated.Prelude use Bool, length, min, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌≡◌, ◌≤◌, bit_xor
+
+abbrev pub crc8 {𝓁} : crc8-given {𝓁, _}
+crc8 = record {
+  loop-n = λ now. (now.n ≤ length now.data.now) × (now.c ≡ crc 8 7 now.data.now now.n) × (now.c < 256);
+  loop-n-measure = λ now. length now.data - now.n;
+  loop-j = λ now. (now.n < length now.data.now) × (now.j ≤ 8) × (now.c ≡ crc 8 7 now.data.now now.n)
+    × (now.c < 256) × (now.x < 256) × (shifts 8 7 now.x (8 - now.j) ≡ crc 8 7 now.data.now (now.n + 1));
+  loop-j-measure = λ now. 8 - now.j;
+}
+
+abbrev pub crc16 {𝓁} : crc16-given {𝓁, _}
+crc16 = record {
+  loop-n = λ now. (now.n ≤ length now.data.now) × (now.c ≡ crc 16 32773 now.data.now now.n) × (now.c < 65536);
+  loop-n-measure = λ now. length now.data - now.n;
+  loop-j = λ now. (now.n < length now.data.now) × (now.j ≤ 8) × (now.c ≡ crc 16 32773 now.data.now now.n)
+    × (now.c < 65536) × (now.x < 65536) × (shifts 16 32773 now.x (8 - now.j) ≡ crc 16 32773 now.data.now (now.n + 1));
+  loop-j-measure = λ now. 8 - now.j;
+}
+
+abbrev pub fixed {𝓁} : fixed-given {𝓁, _}
+fixed = record {
+  loop-n = λ now. (now.n ≤ length now.data.now) × (now.o ≡ min now.order 4) × (length now.out ≡ now.n)
+    × (now.out ≡ fixed-spec now.o now.data.now now.n);
+  loop-n-measure = λ now. length now.data - now.n;
+  loop-k = λ now. (now.n < length now.data.now) × (now.o ≤ now.n) × (now.k ≤ now.o) × (now.o ≡ min now.order 4)
+    × (length now.out ≡ now.n) × (now.out ≡ fixed-spec now.o now.data.now now.n)
+    × (now.acc ≡ fixed_dot now.o now.out (now.n - now.o) now.k);
+  loop-k-measure = λ now. now.o - now.k;
+}
+
+abbrev pub lpc {𝓁} : lpc-given {𝓁, _}
+lpc = record {
+  loop-n = λ now. (now.n ≤ length now.data.now) × (now.o ≡ length now.coefs.now) × (now.s ≡ min now.shift 63)
+    × (length now.out ≡ now.n) × (now.out ≡ lpc-spec now.coefs.now now.s now.data.now now.n);
+  loop-n-measure = λ now. length now.data - now.n;
+  loop-k = λ now. (now.n < length now.data.now) × (now.o ≤ now.n) × (now.k ≤ now.o) × (now.o ≡ length now.coefs.now)
+    × (now.s ≡ min now.shift 63) × (length now.out ≡ now.n)
+    × (now.out ≡ lpc-spec now.coefs.now now.s now.data.now now.n)
+    × (now.acc ≡ lpc_dot now.coefs.now now.out (now.n - now.o) now.k);
+  loop-k-measure = λ now. now.o - now.k;
+}

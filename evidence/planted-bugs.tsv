@@ -1,0 +1,22 @@
+bug	package	verdict	counts	why
+crc8 flips the low bit of each byte	flac_math	refused	yes	open goal loop-j-init of crc8
+crc8 starts from 0xff	flac_math	refused	yes	open goal loop-n-init of crc8
+crc8 uses the polynomial 5	flac_math	refused	no	breaks only the hand answer crc8-loop-j-preserved (grind finds no proof, a type error), with no values
+crc8 tests the top bit at 128 wrong	flac_math	refused	no	renames the step if-x-lt128, so the hand answer has no field
+crc16 puts the byte one bit low	flac_math	refused	yes	open goal loop-j-init of crc16
+crc16 keeps 15 bits of the register	flac_math	refused	yes	open goal loop-n-preserved of crc16
+crc16 uses the polynomial 0x8003	flac_math	refused	no	breaks only the hand answer crc16-loop-j-preserved (grind finds no proof, a type error), with no values
+rice_signed is one low for odd codes	flac_math	refused	yes	open goal returns of rice_signed
+rice_signed is off by one for odd codes	flac_math	refused	no	the constant 2^32 does not fit in u32, a type error
+extend refuses 32 bits	flac_math	refused	yes	open goal returns-then-bits-gt31 of extend
+extend takes the middle as positive	flac_math	refused	yes	open goal returns of extend
+left_side subtracts the wrong way	flac_math	refused	yes	open goal returns of left_side
+right_side subtracts	flac_math	refused	yes	open goal returns of right_side
+mid_side drops the low bit of side	flac_math	refused	yes	open goal returns of mid_side
+half drops the sign	flac_math	refused	yes	open goal returns of half, which mid_side calls
+coef of order 3 is -2	flac_math	refused	yes	open goal returns of coef, which fixed calls
+fixed stops at order 3	flac_math	refused	yes	open goal loop-n-init of fixed
+lpc does not widen the sign of a sample	flac_math	refused	yes	open goal loop-k-preserved of lpc
+wide16 is off by one	flac_math	refused	yes	open goals overflow_add-result and returns of wide16, which lpc calls
+asr fills one bit too few	flac_math	refused	yes	open goal returns of asr, which lpc calls
+harmless twin: rice_signed halves v - 1	flac_math	accepted	no	the twin: the same code written otherwise, which must be accepted
